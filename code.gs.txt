@@ -1,0 +1,222 @@
+/**
+ * @OnlyCurrentDoc
+ */
+
+const SHEET_NAME = "Data";
+const FOLDER_NAME = "Berkas_Jurnal_Ramadhan"; 
+
+function getFolder() {
+  try {
+    let folders = DriveApp.getFoldersByName(FOLDER_NAME);
+    if (folders.hasNext()) {
+      let folder = folders.next();
+      folder.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+      return folder;
+    }
+    let folder = DriveApp.createFolder(FOLDER_NAME);
+    folder.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    return folder;
+  } catch (e) {
+    Logger.log("Error getFolder: " + e.toString());
+    throw new Error("Gagal mengakses folder Drive.");
+  }
+}
+
+function saveFileToDrive(base64Data, filename) {
+  if (!base64Data || base64Data === "-" || base64Data.trim() === "") return "-"; 
+  if (base64Data.length > 35000000) return "Error: File terlalu besar. Maksimal 25MB.";
+  
+  try {
+    let commaIndex = base64Data.indexOf(',');
+    if (commaIndex === -1) {
+       if(base64Data.indexOf('http') === 0) return base64Data;
+       return "-"; 
+    }
+    
+    let header = base64Data.substring(0, commaIndex);
+    let rawData = base64Data.substring(commaIndex + 1).replace(/\s/g, ''); 
+    
+    let mimeStringMatch = header.match(/data:([a-zA-Z0-9]+\/[a-zA-Z0-9-.+]+).*;/);
+    let contentType = mimeStringMatch ? mimeStringMatch[1] : 'application/octet-stream';
+    
+    let ext = "bin";
+    if (contentType.indexOf("image/jpeg") !== -1) ext = "jpg";
+    else if (contentType.indexOf("image/png") !== -1) ext = "png";
+    else if (contentType.indexOf("audio/webm") !== -1) ext = "webm";
+    else if (contentType.indexOf("audio/mp4") !== -1) ext = "mp4";
+    else if (contentType.indexOf("audio/mpeg") !== -1) ext = "mp3";
+    else if (contentType.indexOf("audio/ogg") !== -1) ext = "ogg";
+    else if (contentType.indexOf("audio/") !== -1) ext = "mp3"; 
+    else if (contentType.indexOf("image/") !== -1) ext = "jpg"; 
+    
+    let finalFilename = filename + "." + ext;
+    let decodedData = Utilities.base64Decode(rawData);
+    let blob = Utilities.newBlob(decodedData, contentType, finalFilename);
+    
+    let folder = getFolder();
+    let file = folder.createFile(blob);
+    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    
+    let fileId = file.getId();
+    return `https://drive.google.com/uc?export=download&id=${fileId}`;
+    
+  } catch (e) {
+    return "Error_Drive: " + e.message; 
+  }
+}
+
+function doGet(e) { return handleRequest(e); }
+function doPost(e) { return handleRequest(e); }
+
+function handleRequest(e) {
+  const lock = LockService.getScriptLock();
+  let hasLock = lock.tryLock(15000); 
+  if (!hasLock) return responseJSON({ status: "error", message: "Server sibuk." });
+
+  try {
+    const doc = SpreadsheetApp.getActiveSpreadsheet();
+    let sheet = doc.getSheetByName(SHEET_NAME);
+    
+    if (!sheet) {
+      sheet = doc.insertSheet(SHEET_NAME);
+      sheet.appendRow(["Waktu", "Nama", "Kelas", "Hari", "Poin", "Puasa", "Tarawih", "Rincian", "Audio", "Foto", "Nilai", "Koreksi", "Action", "Device_ID", "Info_HP"]);
+    } else {
+      let headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+      if (headers.length < 15) {
+         sheet.getRange(1, 14).setValue("Device_ID");
+         sheet.getRange(1, 15).setValue("Info_HP");
+      }
+    }
+
+    // --- SISTEM PIN GURU (DI SERVER) ---
+    let sheetPengaturan = doc.getSheetByName("Pengaturan");
+    if (!sheetPengaturan) {
+      sheetPengaturan = doc.insertSheet("Pengaturan");
+      sheetPengaturan.appendRow(["Item Pengaturan", "Isi (Value)"]);
+      sheetPengaturan.appendRow(["PIN_GURU", "12345"]); // PIN Default Pertama Kali
+      sheetPengaturan.getRange("A1:B1").setFontWeight("bold");
+      sheetPengaturan.getRange("A1:B1").setBackground("#d9ead3");
+      // Mengamankan sheet pengaturan agar rapi
+      sheetPengaturan.setColumnWidth(1, 200);
+      sheetPengaturan.setColumnWidth(2, 200);
+    }
+
+    let currentPin = String(sheetPengaturan.getRange("B2").getValue());
+    if (!currentPin) {
+       currentPin = "12345";
+       sheetPengaturan.getRange("B2").setValue("12345");
+    }
+    // -----------------------------------
+
+    if (!e || !e.postData) {
+      const data = sheet.getDataRange().getValues();
+      if (data.length <= 1) return responseJSON([]);
+      const rows = data.slice(1);
+      const result = rows.map((row, index) => {
+        return { rowIndex: index + 2, waktu: row[0], nama: row[1], kelas: row[2], hari: row[3], poin: row[4], rincian: row[7], audio: row[8], foto: row[9], nilaiGuru: row[10], koreksiGuru: row[11] };
+      }).reverse();
+      return responseJSON(result);
+    }
+
+    let params;
+    try { params = JSON.parse(e.postData.contents); } catch (parseError) { return responseJSON({ status: "error", message: "Data tidak valid." }); }
+
+    const action = params.action;
+    const timestamp = new Date();
+    const deviceId = params.deviceId || "Tidak Terdeteksi";
+
+    // --- 1. ENDPOINT CEK PIN ---
+    if (action === 'cek_pin') {
+      if (String(params.pin) === currentPin) {
+         return responseJSON({ status: "success", message: "Akses Diberikan" });
+      } else {
+         return responseJSON({ status: "error", message: "PIN Guru Salah!" });
+      }
+    }
+    // --- 2. ENDPOINT GANTI PIN ---
+    else if (action === 'ganti_pin') {
+      if (String(params.oldPin) === currentPin) {
+         sheetPengaturan.getRange("B2").setValue(String(params.newPin));
+         return responseJSON({ status: "success", message: "PIN berhasil diperbarui di server!" });
+      } else {
+         return responseJSON({ status: "error", message: "Gagal: PIN Lama yang Anda masukkan salah!" });
+      }
+    }
+    // --- 3. ENDPOINT LAPORAN MURID ---
+    else if (action === 'lapor') {
+      let safeNama = String(params.nama || "Tanpa_Nama").substring(0, 100).trim();
+      let kelasDariDatabase = "Kelas Bebas"; 
+
+      let sheetSiswa = doc.getSheetByName("Data_Siswa");
+      if (!sheetSiswa) {
+        sheetSiswa = doc.insertSheet("Data_Siswa");
+        sheetSiswa.appendRow(["Nama Siswa (Harus Sama Persis)", "Kelas"]);
+        sheetSiswa.getRange("A1:B1").setFontWeight("bold");
+      }
+
+      let lastRowSiswa = sheetSiswa.getLastRow();
+      let dataSiswa = []; let validNames = [];
+      if (lastRowSiswa > 1) {
+        dataSiswa = sheetSiswa.getRange(2, 1, lastRowSiswa - 1, 2).getValues();
+        validNames = dataSiswa.map(row => String(row[0]).toLowerCase().trim());
+      }
+
+      if (validNames.length > 0) {
+        let indexNama = validNames.indexOf(safeNama.toLowerCase());
+        if (indexNama === -1) {
+          return responseJSON({ status: "error", message: "Akses Ditolak: Nama '" + safeNama + "' tidak terdaftar di database sekolah." });
+        } else {
+          let cekKelas = String(dataSiswa[indexNama][1]).trim();
+          if (cekKelas !== "") kelasDariDatabase = cekKelas;
+        }
+      } else {
+        return responseJSON({ status: "error", message: "Sistem Terkunci: Guru belum memasukkan daftar nama siswa di Sheet 'Data_Siswa'." });
+      }
+
+      const cache = CacheService.getScriptCache();
+      const cacheKey = deviceId !== "Tidak Terdeteksi" ? "spam_" + deviceId : "spam_name_" + safeNama.replace(/\s/g, '_');
+      if (cache.get(cacheKey)) return responseJSON({ status: "error", message: "Terlalu cepat! Mohon tunggu 30 detik." });
+      cache.put(cacheKey, "locked", 30);
+
+      let safePoin = parseInt(params.poin) || 0; if (safePoin > 300) safePoin = 300; if (safePoin < -300) safePoin = -300;
+      let safeKelas = kelasDariDatabase; 
+      let safeKebaikan = String(params.kebaikan || "-").substring(0, 800);
+      let safeDay = String(params.hari || "X").substring(0, 10);
+      let safeNameFile = safeNama.replace(/[^a-zA-Z0-9_]/g, "_"); 
+      
+      let audioUrl = "-"; let fotoUrl = "-";
+      if (params.audio && params.audio !== "-") audioUrl = saveFileToDrive(params.audio, "Audio_" + safeNameFile + "_Hari_" + safeDay);
+      if (params.foto && params.foto !== "-") fotoUrl = saveFileToDrive(params.foto, "Foto_" + safeNameFile + "_Hari_" + safeDay);
+
+      sheet.appendRow([timestamp, safeNama, safeKelas, safeDay, safePoin, params.puasa ? "Ya" : "Tidak", params.tarawih ? "Ya" : "Tidak", safeKebaikan, audioUrl, fotoUrl, "", "", "lapor", deviceId, String(params.deviceInfo || "Tidak Terdeteksi").substring(0, 200)]);
+      return responseJSON({ status: "success", message: "Laporan diterima" });
+
+    } 
+    // --- 4. ENDPOINT NILAI GURU ---
+    else if (action === 'nilai') {
+      if (params.rowIndex) {
+         const rowIdx = parseInt(params.rowIndex);
+         sheet.getRange(rowIdx, 11).setValue(params.nilaiGuru || "");
+         sheet.getRange(rowIdx, 12).setValue(params.koreksiGuru || "");
+         return responseJSON({ status: "success" });
+      } else {
+         return responseJSON({status:"error"});
+      }
+    }
+    
+    return responseJSON({ status: "error", message: "Aksi tidak dikenal" });
+
+  } catch (err) {
+    return responseJSON({ status: "error", message: "Terjadi kesalahan di server." });
+  } finally {
+    if (hasLock) lock.releaseLock();
+  }
+}
+
+function responseJSON(data) {
+  return ContentService.createTextOutput(JSON.stringify(data)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function pancingTab() {
+  doGet(null);
+}
