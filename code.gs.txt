@@ -175,8 +175,12 @@ function handleRequest(e) {
 
       const cache = CacheService.getScriptCache();
       const cacheKey = deviceId !== "Tidak Terdeteksi" ? "spam_" + deviceId : "spam_name_" + safeNama.replace(/\s/g, '_');
-      if (cache.get(cacheKey)) return responseJSON({ status: "error", message: "Terlalu cepat! Mohon tunggu 30 detik." });
-      cache.put(cacheKey, "locked", 30);
+      
+      if (cache.get(cacheKey)) {
+          return responseJSON({ status: "error", message: "Gagal: Jangan menekan tombol terlalu cepat. Tunggu 5 detik." });
+      }
+      // Kunci selama 5 detik: Aman dari spammer, tapi nyaman untuk siswa yang rapel
+      cache.put(cacheKey, "locked", 5);
 
       let safePoin = parseInt(params.poin) || 0; if (safePoin > 300) safePoin = 300; if (safePoin < -300) safePoin = -300;
       let safeKelas = kelasDariDatabase; 
