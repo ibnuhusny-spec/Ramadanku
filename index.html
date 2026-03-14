@@ -176,7 +176,7 @@
                 if (guruScript) {
                     const savedUrl = localStorage.getItem('ramadanScriptUrl');
                     if (savedUrl !== guruScript) {
-                        const newProfile = { name: '', class: '', scriptUrl: guruScript, schoolName: sekolahParam ? decodeURIComponent(sekolahParam) : 'Sekolah Dasar Islam Terpadu', startDate: startDateParam || '2026-02-18' };
+                        const newProfile = { name: '', class: '', scriptUrl: guruScript, schoolName: sekolahParam ? decodeURIComponent(sekolahParam) : 'Nama sekolah / Kelas', startDate: startDateParam || '2026-02-18' };
                         localStorage.setItem('ramadanProfile', JSON.stringify(newProfile));
                         setLocalProfile(newProfile);
                         if (sekolahParam) setSchoolName(decodeURIComponent(sekolahParam));
