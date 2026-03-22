@@ -516,6 +516,9 @@
             const [saving, setSaving] = useState(false);
             const [activeTab, setActiveTab] = useState('jurnal');
             const [zoomedImage, setZoomedImage] = useState(null);
+            
+            // --- STATE BARU: Untuk menyimpan pilihan nama murid ---
+            const [filterNama, setFilterNama] = useState(''); 
 
             useEffect(() => { fetchData(); }, []);
 
@@ -552,8 +555,14 @@
                 if (navigator.clipboard) { navigator.clipboard.writeText(magicLink).then(() => alert("✨ Link Ajaib Tersalin!")).catch(() => prompt("Salin manual:", magicLink)); } else { prompt("Salin link:", magicLink); }
             };
 
+            // --- EKSTRAK NAMA UNIK DARI DATA UNTUK DROPDOWN ---
+            const uniqueNames = Array.from(new Set(data.map(item => item.nama))).sort();
+
             const getFilteredData = () => {
                 return data.filter(item => {
+                    // --- LOGIKA FILTER NAMA MURID ---
+                    if (filterNama && item.nama !== filterNama) return false;
+
                     const text = item.rincian || item.kebaikan || "";
                     const hasAudioLink = item.audio && item.audio.includes('drive.google.com');
                     const hasFotoLink = item.foto && item.foto.includes('drive.google.com');
@@ -590,6 +599,23 @@
                             <div className="flex items-start gap-2"><div className="bg-blue-100 p-2 rounded-full text-blue-600"><Icons.Link size={16}/></div><div><span className="font-bold text-sm text-blue-800 block">Link Ajaib (Full Auto)</span><span className="text-[10px] text-blue-600 leading-tight block">Kirim ini ke murid agar otomatis tersetting.</span></div></div>
                             <button onClick={copyStudentLink} className="w-full bg-blue-600 text-white px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-2 active:scale-95 shadow hover:bg-blue-700 transition"><Icons.Copy size={14}/> Salin Link Ajaib</button>
                         </div>
+
+                        {/* --- UI FILTER DROPDOWN NAMA MURID --- */}
+                        {!loading && data.length > 0 && (
+                            <div className="mb-4 bg-white p-3 rounded-xl shadow-sm border border-slate-200">
+                                <label className="text-[10px] font-bold text-slate-400 uppercase mb-2 flex items-center gap-1"><Icons.User size={12}/> Filter Nama Murid</label>
+                                <select 
+                                    value={filterNama} 
+                                    onChange={(e) => setFilterNama(e.target.value)}
+                                    className="w-full p-2 border border-slate-200 rounded-lg text-sm bg-slate-50 outline-none focus:ring-2 focus:ring-emerald-400 font-bold text-slate-700"
+                                >
+                                    <option value="">-- Semua Murid --</option>
+                                    {uniqueNames.map((name, i) => (
+                                        <option key={i} value={name}>{name}</option>
+                                    ))}
+                                </select>
+                            </div>
+                        )}
 
                         <div className="space-y-3">
                             {loading ? <div className="text-center py-10 text-slate-400">Memuat data...</div> : 
